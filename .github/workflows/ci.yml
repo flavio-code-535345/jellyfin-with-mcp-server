@@ -96,6 +96,8 @@ jobs:
         env:
           E2E_MCP_URL: http://localhost:8097/mcp
           E2E_MCP_TOKEN: ${{ env.MCP_AUTH_TOKEN }}
+          # Report every failing step in one run instead of stopping at the first.
+          E2E_KEEP_GOING: '1'
         run: npm run e2e
 
       - name: Container logs

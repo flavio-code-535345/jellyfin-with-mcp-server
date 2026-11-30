@@ -13,6 +13,8 @@
 // Plugin installs, which change the stack for good, run only against the fake.
 //
 // E2E_VERBOSE=1 prints every tool call and result.
+// E2E_KEEP_GOING=1 runs the remaining steps after a step fails and lists the failed steps at the
+// end. CI sets it against the real Jellyfin, where one run takes several minutes.
 
 import assert from 'node:assert/strict';
 import { type ChildProcess, spawn } from 'node:child_process';
@@ -35,10 +37,12 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const MCP_URL = process.env.E2E_MCP_URL?.trim() || undefined;
 const LOCAL = MCP_URL === undefined;
 const VERBOSE = process.env.E2E_VERBOSE === '1';
+const KEEP_GOING = process.env.E2E_KEEP_GOING === '1';
 
 // Jellyfin skips video files with the word "sample" in their name, so the title avoids it.
 const SAMPLE_TITLE = 'Jellyfin MCP E2E Movie';
 const SAMPLE_FOLDER = `/media/movies/${SAMPLE_TITLE} (2024)`;
+const SAMPLE_FILE = `${SAMPLE_FOLDER}/${SAMPLE_TITLE} (2024).mkv`;
 const LIBRARY = 'E2E Movies';
 const RENAMED = 'E2E Films';
 const VIEWER = 'e2e-viewer';
@@ -265,6 +269,9 @@ async function call(tool: string, args: Record<string, unknown> = {}, options: C
   return { text, data: parsed === undefined ? text : parsed, failed };
 }
 
+/** The steps that failed when E2E_KEEP_GOING is set. */
+const failedSteps: string[] = [];
+
 async function step(name: string, run: () => Promise<void>): Promise<void> {
   const started = Date.now();
   if (VERBOSE) console.log(`• ${name}`);
@@ -274,7 +281,12 @@ async function step(name: string, run: () => Promise<void>): Promise<void> {
   } catch (error) {
     if (!VERBOSE) process.stdout.write('FAILED\n');
     const detail = error instanceof Error ? (error.stack ?? error.message) : String(error);
-    throw new Error(`Step "${name}" failed:\n${detail}`);
+    const report = `Step "${name}" failed:\n${detail}`;
+    if (!KEEP_GOING) throw new Error(report);
+    // Later steps can fail because this one did, so the first failure is the one to read first.
+    console.error(`${report}\n`);
+    failedSteps.push(name);
+    return;
   }
   const ms = Date.now() - started;
   console.log(VERBOSE ? `  ok (${ms} ms)` : `ok (${ms} ms)`);
@@ -312,11 +324,12 @@ async function serverSetting(key: string): Promise<unknown> {
   return (await call('get_config', { select: key })).data;
 }
 
+/** The sample movie, found by its file: Jellyfin names a movie that has a folder of its own after the folder. */
 async function findSampleMovie(): Promise<Json> {
   const { data } = await call('search_items', { searchTerm: 'E2E Movie', types: ['Movie'] });
   assert.ok(Array.isArray(data.items), 'search_items always returns an items list');
-  const movie = (data.items as Json[]).find((item) => item.name === SAMPLE_TITLE);
-  assert.ok(movie, `search_items finds "${SAMPLE_TITLE}" (found: ${JSON.stringify((data.items as Json[]).map((item) => item.name))})`);
+  const movie = (data.items as Json[]).find((item) => item.path === SAMPLE_FILE);
+  assert.ok(movie, `search_items finds ${SAMPLE_FILE} (found: ${JSON.stringify((data.items as Json[]).map((item) => item.path))})`);
   return movie;
 }
 
@@ -341,6 +354,7 @@ async function scenario(stack: Stack): Promise<void> {
   let admin = '';
   let version = '';
   let movieId = '';
+  let movieName = '';
   let scriptKey = '';
 
   await step('the MCP endpoint rejects requests without the token', async () => {
@@ -453,6 +467,8 @@ async function scenario(stack: Stack): Promise<void> {
     assert.deepEqual(library.locations, ['/media/movies']);
     const movie = await findSampleMovie();
     movieId = movie.id;
+    movieName = movie.name;
+    assert.equal(movie.name, `${SAMPLE_TITLE} (2024)`, 'the movie is named after its folder');
     assert.equal(movie.year, 2024);
   });
 
@@ -466,7 +482,7 @@ async function scenario(stack: Stack): Promise<void> {
     const item = (await call('get_item', { id: movieId, full: true })).data;
     assert.equal(item.Overview, overview);
     assert.deepEqual(item.Tags, ['e2e']);
-    assert.equal(item.Name, SAMPLE_TITLE, 'fields the patch left out are kept');
+    assert.equal(item.Name, movieName, 'fields the patch left out are kept');
     assert.equal(item.ProductionYear, 2024);
     const tagged = (await call('search_items', { tags: ['e2e'] })).data;
     assert.ok((tagged.items as Json[]).some((candidate) => candidate.id === movieId), 'search_items filters by tag');
@@ -741,6 +757,7 @@ async function main(): Promise<void> {
   const started = Date.now();
   try {
     await scenario(stack);
+    if (failedSteps.length > 0) throw new Error(`These steps failed:\n- ${failedSteps.join('\n- ')}`);
     console.log(`\nAll steps passed in ${Math.round((Date.now() - started) / 1000)} s.`);
   } catch (error) {
     console.error(`\n${messageOf(error)}`);

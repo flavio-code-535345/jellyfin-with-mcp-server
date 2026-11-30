@@ -768,12 +768,14 @@ export class FakeServer {
     const liveIds = new Set(this.db.libraries.filter((candidate) => this.isLive(candidate)).map((candidate) => candidate.ItemId));
     const found = new Set<string>();
     const now = nowIso();
+    const type = library.CollectionType === 'movies' ? 'Movie' : 'Video';
     for (const location of library.Locations) {
       if (!this.isDir(location)) continue;
-      for (const file of this.files(location)) {
-        if (!VIDEO_EXTENSIONS.has(path.posix.extname(file).toLowerCase())) continue;
+      const videos = this.files(location).filter(
         // MovieResolver.IsIgnored: files with the word "sample" in their name are skipped.
-        if (/\bsample\b/i.test(path.posix.basename(file))) continue;
+        (file) => VIDEO_EXTENSIONS.has(path.posix.extname(file).toLowerCase()) && !/\bsample\b/i.test(path.posix.basename(file)),
+      );
+      for (const file of videos) {
         const existing = this.db.items.find((item) => item.Path === file);
         if (existing && existing.ParentId !== parentId && liveIds.has(existing.ParentId)) continue;
         found.add(file);
@@ -786,10 +788,15 @@ export class FakeServer {
         }
         const base = path.posix.parse(file).name;
         const match = /^(.*?)\s*\((\d{4})\)$/.exec(base);
+        // MovieResolver.FindMovie: a movie that is the only video in a folder of its own is named
+        // after that folder, year included. The year itself comes from the file name.
+        const folder = path.posix.dirname(file);
+        const ownFolder =
+          type === 'Movie' && folder !== normalizePath(location) && videos.filter((other) => path.posix.dirname(other) === folder).length === 1;
         const item: FakeItem = {
           Id: md5(`item:${file}`),
-          Type: library.CollectionType === 'movies' ? 'Movie' : 'Video',
-          Name: match?.[1] || base,
+          Type: type,
+          Name: ownFolder ? path.posix.basename(folder) : match?.[1] || base,
           Path: file,
           ParentId: parentId,
           DateCreated: now,
