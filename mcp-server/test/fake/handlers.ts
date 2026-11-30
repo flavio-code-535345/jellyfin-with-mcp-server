@@ -1083,11 +1083,11 @@ function updateItem(item: FakeItem, body: Obj): void {
 }
 
 const SAMPLE_RESULT: Obj = {
-  Name: 'Jellyfin MCP E2E Sample',
+  Name: 'Jellyfin MCP E2E Movie',
   ProviderIds: { Tmdb: '999999', Imdb: 'tt9999999' },
   ProductionYear: 2024,
   PremiereDate: '2024-05-01T00:00:00.000Z',
-  ImageUrl: 'https://image.tmdb.org/t/p/original/jellyfin-mcp-e2e-sample.jpg',
+  ImageUrl: 'https://image.tmdb.org/t/p/original/jellyfin-mcp-e2e-movie.jpg',
   SearchProviderName: 'TheMovieDb',
   Overview: 'A two-second test clip.',
   Artists: [],

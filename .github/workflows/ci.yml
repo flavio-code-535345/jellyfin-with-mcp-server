@@ -61,7 +61,8 @@ jobs:
       - name: Create sample media
         run: |
           set -euo pipefail
-          movie="Jellyfin MCP E2E Sample (2024)"
+          # Jellyfin skips video files with the word "sample" in their name, so the title avoids it.
+          movie="Jellyfin MCP E2E Movie (2024)"
           mkdir -p "e2e-media/movies/$movie" e2e-media/extras
           echo "A second folder the test adds to and removes from its library." > e2e-media/extras/notes.txt
           # A five-second test video, made with the ffmpeg build inside the Jellyfin image.

@@ -16,6 +16,10 @@ updates:
     directory: /mcp-server
     schedule:
       interval: weekly
+    ignore:
+      # The types follow the oldest supported Node version (package.json engines: >=24).
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
     groups:
       npm:
         patterns: ["*"]

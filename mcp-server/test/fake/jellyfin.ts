@@ -156,7 +156,7 @@ const VIDEO_EXTENSIONS = new Set(['.mkv', '.mp4', '.m4v', '.avi', '.webm', '.mov
 const HTTP_METHODS = new Set(['get', 'post', 'put', 'delete', 'patch', 'head', 'options']);
 /** Operations whose handler reads the body itself; the document declares none for them. */
 const RAW_BODY = new Set(['POST /Plugins/{pluginId}/Configuration']);
-export const SAMPLE_MOVIE = '/media/movies/Jellyfin MCP E2E Sample (2024)/Jellyfin MCP E2E Sample (2024).mkv';
+export const SAMPLE_MOVIE = '/media/movies/Jellyfin MCP E2E Movie (2024)/Jellyfin MCP E2E Movie (2024).mkv';
 
 /** RFC 9110 sections and titles ASP.NET Core puts in ProblemDetails. */
 const PROBLEMS: Record<number, [string, string]> = {
@@ -772,6 +772,8 @@ export class FakeServer {
       if (!this.isDir(location)) continue;
       for (const file of this.files(location)) {
         if (!VIDEO_EXTENSIONS.has(path.posix.extname(file).toLowerCase())) continue;
+        // MovieResolver.IsIgnored: files with the word "sample" in their name are skipped.
+        if (/\bsample\b/i.test(path.posix.basename(file))) continue;
         const existing = this.db.items.find((item) => item.Path === file);
         if (existing && existing.ParentId !== parentId && liveIds.has(existing.ParentId)) continue;
         found.add(file);

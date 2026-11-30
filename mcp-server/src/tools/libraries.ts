@@ -162,6 +162,7 @@ async function waitForLibraryRefresh(
 ): Promise<Record<string, unknown>> {
   const started = Date.now();
   let sawActive = false;
+  let idleReadings = 0;
   let last: VirtualFolderInfo | undefined;
   while (Date.now() - started < timeoutMs && !signal.aborted) {
     await sleep(1000);
@@ -170,9 +171,16 @@ async function waitForLibraryRefresh(
     const status = last.RefreshStatus ?? 'Idle';
     if (status !== 'Idle') {
       sawActive = true;
+      idleReadings = 0;
       continue;
     }
-    if (sawActive || Date.now() - started >= 5000) return { finished: true, seconds: Math.round((Date.now() - started) / 1000) };
+    // Between its steps (the library itself, then each of its folders) a refresh can read as
+    // Idle for a moment, so one Idle reading after Queued or Active is not the end yet. A
+    // refresh that never showed up was quick (or had nothing to do) once 5 seconds have passed.
+    idleReadings++;
+    if (sawActive ? idleReadings >= 2 : Date.now() - started >= 5000) {
+      return { finished: true, seconds: Math.round((Date.now() - started) / 1000) };
+    }
   }
   return compact({
     finished: false,

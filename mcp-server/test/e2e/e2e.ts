@@ -36,7 +36,8 @@ const MCP_URL = process.env.E2E_MCP_URL?.trim() || undefined;
 const LOCAL = MCP_URL === undefined;
 const VERBOSE = process.env.E2E_VERBOSE === '1';
 
-const SAMPLE_TITLE = 'Jellyfin MCP E2E Sample';
+// Jellyfin skips video files with the word "sample" in their name, so the title avoids it.
+const SAMPLE_TITLE = 'Jellyfin MCP E2E Movie';
 const SAMPLE_FOLDER = `/media/movies/${SAMPLE_TITLE} (2024)`;
 const LIBRARY = 'E2E Movies';
 const RENAMED = 'E2E Films';
@@ -312,9 +313,10 @@ async function serverSetting(key: string): Promise<unknown> {
 }
 
 async function findSampleMovie(): Promise<Json> {
-  const { data } = await call('search_items', { searchTerm: 'E2E Sample', types: ['Movie'] });
+  const { data } = await call('search_items', { searchTerm: 'E2E Movie', types: ['Movie'] });
+  assert.ok(Array.isArray(data.items), 'search_items always returns an items list');
   const movie = (data.items as Json[]).find((item) => item.name === SAMPLE_TITLE);
-  assert.ok(movie, `search_items finds "${SAMPLE_TITLE}"`);
+  assert.ok(movie, `search_items finds "${SAMPLE_TITLE}" (found: ${JSON.stringify((data.items as Json[]).map((item) => item.name))})`);
   return movie;
 }
 

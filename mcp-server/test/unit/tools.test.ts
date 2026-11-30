@@ -1,10 +1,11 @@
-// Helpers of individual tools: schedule triggers, versions, folders, API paths, API keys and
-// library defaults.
+// Helpers of individual tools: schedule triggers, versions, folders, API paths, API keys,
+// search result pages and library defaults.
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { NotFoundError } from '../../src/lookup.ts';
 import { checkApiPath } from '../../src/tools/api.ts';
+import { searchPage } from '../../src/tools/items.ts';
 import { resolveKey } from '../../src/tools/keys.ts';
 import { cleanFolder, defaultLibraryOptions } from '../../src/tools/libraries.ts';
 import { compareVersions } from '../../src/tools/plugins.ts';
@@ -52,6 +53,27 @@ describe('task triggers', () => {
     assert.equal(formatDuration(0), '0s');
     assert.equal(formatDuration(-5), '0s');
     assert.equal(formatDuration(Number.NaN), '0s');
+  });
+});
+
+describe('searchPage', () => {
+  test('always has items, also when nothing matched', () => {
+    const empty = { total: 0, startIndex: 0, returned: 0, items: [] };
+    assert.deepEqual(searchPage({ Items: [], TotalRecordCount: 0 }, 0), empty);
+    assert.deepEqual(searchPage({}, 0), empty);
+  });
+
+  test('says how to get the next page', () => {
+    const movie = { Id: 'a1', Name: 'Alien', Type: 'Movie' };
+    assert.deepEqual(searchPage({ Items: [movie], TotalRecordCount: 3 }, 1), {
+      total: 3,
+      startIndex: 1,
+      returned: 1,
+      items: [{ id: 'a1', name: 'Alien', type: 'Movie' }],
+      more: '1 more: call again with startIndex 2',
+    });
+    // Without a total (enableTotalRecordCount: false) this page is taken as the last one.
+    assert.deepEqual(searchPage({ Items: [movie] }, 4, true), { total: 5, startIndex: 4, returned: 1, items: [movie] });
   });
 });
 

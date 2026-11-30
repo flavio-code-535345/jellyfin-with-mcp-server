@@ -101,6 +101,20 @@ function itemDetails(item: BaseItemDto, publicUrl: string | undefined): Record<s
   });
 }
 
+/** One page of search_items results. It always has `items`, an empty list when nothing matched. */
+export function searchPage(result: QueryResult<BaseItemDto>, startIndex: number, raw = false): Record<string, unknown> {
+  const items = result.Items ?? [];
+  const total = result.TotalRecordCount ?? startIndex + items.length;
+  const nextIndex = startIndex + items.length;
+  return {
+    total,
+    startIndex,
+    returned: items.length,
+    items: raw ? items : items.map((item) => compactItem(item)),
+    ...(total > nextIndex ? { more: `${total - nextIndex} more: call again with startIndex ${nextIndex}` } : {}),
+  };
+}
+
 async function getItem(ctx: JellyfinContext, id: string): Promise<BaseItemDto> {
   return ctx.get<BaseItemDto>(`/Items/${enc(id.trim())}`, { query: { userId: await ctx.adminUserId() } });
 }
@@ -160,16 +174,7 @@ export const itemTools: Tool[] = [
           ...(args.extraQuery ?? {}),
         },
       });
-      const items = result.Items ?? [];
-      const total = result.TotalRecordCount ?? items.length;
-      const nextIndex = args.startIndex + items.length;
-      return compact({
-        total,
-        startIndex: args.startIndex,
-        returned: items.length,
-        items: args.raw ? items : items.map((item) => compactItem(item)),
-        more: total > nextIndex ? `${total - nextIndex} more: call again with startIndex ${nextIndex}` : undefined,
-      });
+      return searchPage(result, args.startIndex, args.raw);
     },
   }),
 
