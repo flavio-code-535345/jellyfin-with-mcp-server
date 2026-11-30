@@ -1,0 +1,24 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+*.log
+
+# Secrets and local state
+.env
+.env.*
+!.env.example
+stack.env
+.jellyfin-mcp-state/
+
+# Sample media the CI end-to-end test creates
+e2e-media/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Claude Code local settings
+.claude/settings.local.json

@@ -1,0 +1,31 @@
+{
+  "name": "jellyfin-mcp",
+  "version": "0.1.0",
+  "description": "MCP server that lets AI agents configure and operate a Jellyfin media server through its REST API",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "bin": {
+    "jellyfin-mcp": "dist/index.js"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test \"test/unit/**/*.test.ts\"",
+    "e2e": "node test/e2e/e2e.ts",
+    "dev": "node --watch src/index.ts",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "typescript": "^7.0.2"
+  }
+}

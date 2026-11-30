@@ -1,0 +1,40 @@
+/*
+ * Custom CSS for the Jellyfin web client, kept in git so you can iterate on it with Claude.
+ *
+ * Apply: ask Claude to "apply branding/custom.css" (set_branding with cssMode "replace"), or paste
+ * it into "Custom CSS code" in the dashboard's branding settings. Reload the web client (Ctrl+F5).
+ * Undo: set_branding saves a snapshot first; restore_change_snapshot puts the old CSS back.
+ *
+ * A starting point: rounded cards, a frosted header and an accent color on primary buttons.
+ * Stick to selectors the web client has had for a long time, keep text readable and never hide
+ * controls.
+ */
+
+:root {
+  --theme-accent: #7c5cff;
+  --theme-radius: 0.6rem;
+}
+
+/* Rounded posters and thumbnails, with their overlays and progress bars clipped to match. */
+.cardImageContainer,
+.cardContent,
+.cardOverlayContainer {
+  border-radius: var(--theme-radius);
+  overflow: hidden;
+}
+
+/* Frosted header once the page has scrolled. */
+.skinHeader.skinHeader-withBackground {
+  background-color: rgba(16, 16, 24, 0.72);
+  backdrop-filter: blur(12px);
+}
+
+/* Accent color for primary buttons. */
+.button-submit:not([disabled]) {
+  background-color: var(--theme-accent);
+}
+
+.button-submit:not([disabled]):hover,
+.button-submit:not([disabled]):focus-visible {
+  filter: brightness(1.12);
+}

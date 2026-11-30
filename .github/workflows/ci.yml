@@ -1,0 +1,159 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Test (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [24, 26]
+    defaults:
+      run:
+        working-directory: mcp-server
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: mcp-server/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: End-to-end test against the fake Jellyfin
+        run: npm run e2e
+
+  e2e:
+    name: End-to-end test against Jellyfin
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      COMPOSE: docker compose -f docker-compose.yml -f docker-compose.dev.yml
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: mcp-server/package-lock.json
+      - name: Install the test client
+        working-directory: mcp-server
+        run: npm ci --no-audit --no-fund
+
+      - name: Create sample media
+        run: |
+          set -euo pipefail
+          movie="Jellyfin MCP E2E Sample (2024)"
+          mkdir -p "e2e-media/movies/$movie" e2e-media/extras
+          echo "A second folder the test adds to and removes from its library." > e2e-media/extras/notes.txt
+          # A five-second test video, made with the ffmpeg build inside the Jellyfin image.
+          image=$(grep -m1 -oE 'jellyfin/jellyfin:[^[:space:]"]+' docker-compose.yml)
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/e2e-media:/out" \
+            --entrypoint /usr/lib/jellyfin-ffmpeg/ffmpeg "$image" -hide_banner -loglevel error \
+            -f lavfi -i testsrc=duration=5:size=640x360:rate=25 -f lavfi -i sine=frequency=440:duration=5 \
+            -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest "/out/movies/$movie/$movie.mkv"
+          ls -lR e2e-media
+
+      - name: Generate credentials
+        run: |
+          token=$(openssl rand -hex 32)
+          password=$(openssl rand -hex 16)
+          echo "::add-mask::$token"
+          echo "::add-mask::$password"
+          {
+            echo "MCP_AUTH_TOKEN=$token"
+            echo "JELLYFIN_ADMIN_PASSWORD=$password"
+          } >> "$GITHUB_ENV"
+
+      - name: Start Jellyfin and the MCP server (built from this commit)
+        env:
+          MEDIA_PATH: ${{ github.workspace }}/e2e-media
+          JELLYFIN_SERVER_NAME: E2E Jellyfin
+          MCP_LOG_LEVEL: debug
+        run: $COMPOSE up -d --build --wait --wait-timeout 300
+
+      - name: End-to-end test
+        working-directory: mcp-server
+        env:
+          E2E_MCP_URL: http://localhost:8097/mcp
+          E2E_MCP_TOKEN: ${{ env.MCP_AUTH_TOKEN }}
+        run: npm run e2e
+
+      - name: Container logs
+        if: failure()
+        run: $COMPOSE logs --no-color --timestamps --tail 400
+
+      - name: Stop the stack
+        if: always()
+        run: $COMPOSE down --volumes --remove-orphans
+
+  publish:
+    name: Publish image
+    needs: [test, e2e]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      - name: Image names and tags
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: |
+            ghcr.io/${{ github.repository_owner }}/jellyfin-mcp
+            docker.io/${{ secrets.DOCKER_USERNAME }}/jellyfin-mcp
+          # latest = main; v1.2.3 tags publish 1.2.3 and 1.2; every build gets sha-<commit>.
+          flavor: latest=false
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha
+
+      - name: Build and push (amd64, arm64)
+        uses: docker/build-push-action@v7
+        with:
+          context: ./mcp-server
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

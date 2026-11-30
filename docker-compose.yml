@@ -1,0 +1,89 @@
+# Jellyfin + MCP server, ready to deploy as a Portainer stack.
+#
+# Portainer: Stacks -> Add stack -> Repository
+#   Repository URL: https://github.com/flavio-code-535345/jellyfin-with-mcp-server
+#   Compose path:   docker-compose.yml
+#   Environment variables: at least MCP_AUTH_TOKEN and JELLYFIN_ADMIN_PASSWORD
+#   (every variable is documented in stack.env.example).
+#
+# Plain Docker: copy stack.env.example to .env, fill it in, then `docker compose up -d`.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  jellyfin:
+    # Pinned to the 12.4 line; Dependabot opens a PR when a newer Jellyfin image is released.
+    image: jellyfin/jellyfin:12.4
+    container_name: ${JELLYFIN_CONTAINER_NAME:-jellyfin}
+    restart: unless-stopped
+    user: "${JELLYFIN_UID:-0}:${JELLYFIN_GID:-0}"
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+      # URL that clients should use to reach the server (optional, used for auto-discovery).
+      JELLYFIN_PublishedServerUrl: ${JELLYFIN_PUBLIC_URL:-}
+    ports:
+      - "${JELLYFIN_PORT:-8096}:8096"
+      # Uncomment for local network client discovery:
+      # - "7359:7359/udp"
+    volumes:
+      # Named volumes by default; set *_PATH variables to absolute host paths to use bind mounts.
+      - ${JELLYFIN_CONFIG_PATH:-jellyfin-config}:/config
+      - ${JELLYFIN_CACHE_PATH:-jellyfin-cache}:/cache
+      # Media is mounted read-only so nothing driven through the API can delete your files.
+      - ${MEDIA_PATH:-jellyfin-media}:/media:ro
+    # Hardware transcoding (Intel/AMD VAAPI/QSV). Uncomment and adjust for your host:
+    # devices:
+    #   - /dev/dri:/dev/dri
+    # group_add:
+    #   - "${RENDER_GID:-105}"
+    logging: *default-logging
+
+  jellyfin-mcp:
+    image: ${MCP_IMAGE:-ghcr.io/flavio-code-535345/jellyfin-mcp:latest}
+    container_name: ${MCP_CONTAINER_NAME:-jellyfin-mcp}
+    restart: unless-stopped
+    depends_on:
+      - jellyfin
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+      JELLYFIN_URL: http://jellyfin:8096
+      # Bearer token MCP clients (Claude Code) must send. Generate one with: openssl rand -hex 32
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:?Set MCP_AUTH_TOKEN to a long random string}
+      # Admin account. On a fresh install the MCP server completes the setup wizard with it.
+      JELLYFIN_ADMIN_USER: ${JELLYFIN_ADMIN_USER:-admin}
+      JELLYFIN_ADMIN_PASSWORD: ${JELLYFIN_ADMIN_PASSWORD:-}
+      # Alternative to the admin password: an API key created in Dashboard -> API Keys.
+      JELLYFIN_API_KEY: ${JELLYFIN_API_KEY:-}
+      # First-run settings (only used when the setup wizard has not been completed yet).
+      JELLYFIN_SERVER_NAME: ${JELLYFIN_SERVER_NAME:-}
+      JELLYFIN_UI_CULTURE: ${JELLYFIN_UI_CULTURE:-en-US}
+      JELLYFIN_METADATA_LANGUAGE: ${JELLYFIN_METADATA_LANGUAGE:-en}
+      JELLYFIN_METADATA_COUNTRY: ${JELLYFIN_METADATA_COUNTRY:-US}
+      # Public URL of Jellyfin, used only to build links in tool output (optional).
+      JELLYFIN_PUBLIC_URL: ${JELLYFIN_PUBLIC_URL:-}
+      MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
+      MCP_LOG_LEVEL: ${MCP_LOG_LEVEL:-info}
+      # Advanced tuning; empty means the MCP server's default (see the README).
+      MCP_MAX_OUTPUT_CHARS: ${MCP_MAX_OUTPUT_CHARS:-}
+      JELLYFIN_TIMEOUT_SECONDS: ${JELLYFIN_TIMEOUT_SECONDS:-}
+      MCP_READY_TIMEOUT_SECONDS: ${MCP_READY_TIMEOUT_SECONDS:-}
+      MCP_SNAPSHOT_LIMIT: ${MCP_SNAPSHOT_LIMIT:-}
+      MCP_MAX_BODY_BYTES: ${MCP_MAX_BODY_BYTES:-}
+      MCP_API_KEY_NAME: ${MCP_API_KEY_NAME:-}
+    ports:
+      # Set MCP_BIND_ADDRESS to 127.0.0.1 or a VPN address to limit who can reach the MCP endpoint.
+      - "${MCP_BIND_ADDRESS:-0.0.0.0}:${MCP_PORT:-8097}:8097"
+    volumes:
+      # Saved API key and change snapshots (undo history).
+      - mcp-state:/state
+    logging: *default-logging
+
+volumes:
+  jellyfin-config:
+  jellyfin-cache:
+  jellyfin-media:
+  mcp-state:

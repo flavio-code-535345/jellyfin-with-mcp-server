@@ -1,0 +1,8 @@
+# Local development override: builds the MCP server from source instead of pulling the image.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+services:
+  jellyfin-mcp:
+    image: jellyfin-mcp:dev
+    build:
+      context: ./mcp-server
