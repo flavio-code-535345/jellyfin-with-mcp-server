@@ -54,6 +54,13 @@ const QUICK_TASK = 'Clean Log Directory';
 /** A token in any of the forms Jellyfin writes them: query strings, auth headers, log lines, JSON. */
 const UNMASKED_TOKEN = /(?:api_?key=|access_?token=|Token="|access token "?|"AccessToken"\s*:\s*")[0-9a-f]{32}\b/i;
 const SCAN_TIMEOUT_SECONDS = 300;
+// Addresses with made-up secrets inside. No tool output may show the secrets themselves.
+const ADDRESS_KEY = '5f0e2c9a-1b7d-4e3a-9c46-8a2d0f6b1e77';
+const ADDRESS_BLOB = 'E2xK9mQ7vR4tY8wZ1aB5cD0fG3hJ6kL2nP9sT4uV7xW1yA8bC5dE0';
+const ADDON_URL = `https://addon.example.test/stremio/${ADDRESS_KEY}/${ADDRESS_BLOB}/manifest.json`;
+const MASKED_ADDON_URL = 'https://addon.example.test/stremio/5f0e…1e77/E2xK…5dE0/manifest.json';
+const SECRET_REPOSITORY = 'E2E Secret Repository';
+const STREAM_HASH = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
 
 // ---------------------------------------------------------------------------------------------
 // Helpers
@@ -444,6 +451,67 @@ async function scenario(stack: Stack): Promise<void> {
     assert.notEqual(restored.LoginDisclaimer, disclaimer);
   });
 
+  await step('masks secrets inside addresses and keeps the real ones through changes', async () => {
+    // A login disclaimer is plain text to Jellyfin, so this also works on a real server.
+    const real = `Add-on: ${ADDON_URL}`;
+    const set = (await call('set_branding', { loginDisclaimer: real })).data;
+    const shown: string = (await call('get_config', { key: 'branding', select: 'LoginDisclaimer' })).data;
+    assert.equal(shown, `Add-on: ${MASKED_ADDON_URL}`);
+    const branding = (await call('api_get', { path: '/System/Configuration/branding' })).data;
+    assert.equal(branding.LoginDisclaimer, shown);
+    // Output is masked, so ask for the difference to a value: none means the server holds it.
+    const holds = async (value: string): Promise<boolean> =>
+      (await call('update_config', { key: 'branding', patch: { LoginDisclaimer: value }, dryRun: true })).data.changeCount === 0;
+    assert.ok(await holds(real));
+
+    // The masked value, sent back inside an edited text, stands for the real one.
+    const edited = (await call('set_branding', { loginDisclaimer: `${shown} (edited)` })).data;
+    assert.equal(edited.changeCount, 1);
+    assert.ok(await holds(`${real} (edited)`), 'the real address was written, not its mask');
+    await call('restore_change_snapshot', { id: edited.snapshotId });
+    assert.ok(await holds(real), 'the restore wrote the real address back');
+
+    // The same through the raw API, sending back everything as it was shown.
+    await call('api_request', { method: 'POST', path: '/System/Configuration/branding', body: { ...branding, LoginDisclaimer: `${shown} (raw)` } });
+    assert.ok(await holds(`${real} (raw)`));
+
+    // A mask moved to another host would send the secret there.
+    const moved = shown.replace('addon.example.test', 'other.example.test');
+    const refused: Array<[string, Record<string, unknown>]> = [
+      ['update_config', { key: 'branding', patch: { LoginDisclaimer: moved } }],
+      ['set_branding', { loginDisclaimer: moved }],
+      ['api_request', { method: 'POST', path: '/System/Configuration/branding', body: { LoginDisclaimer: moved } }],
+      ['api_request', { method: 'POST', path: '/System/Configuration/branding', query: { source: MASKED_ADDON_URL }, body: {} }],
+    ];
+    for (const [tool, args] of refused) {
+      assert.match((await call(tool, args, { fails: true })).text, /Nothing was written/, tool);
+    }
+    assert.ok(await holds(`${real} (raw)`), 'the refused changes wrote nothing');
+    await call('restore_change_snapshot', { id: set.snapshotId });
+
+    // Plugin repositories are found and kept by their address, so a masked one has to work too.
+    const added = (await call('manage_plugin_repositories', { action: 'add', name: SECRET_REPOSITORY, url: ADDON_URL })).data;
+    const repositories = async (): Promise<Json[]> => (await call('manage_plugin_repositories', { action: 'list' })).data.repositories;
+    assert.equal((await repositories()).find((repository) => repository.name === SECRET_REPOSITORY)?.url, MASKED_ADDON_URL);
+    const again = await call('manage_plugin_repositories', { action: 'add', url: MASKED_ADDON_URL }, { fails: true });
+    assert.match(again.text, /already configured/);
+    await call('manage_plugin_repositories', { action: 'disable', url: MASKED_ADDON_URL });
+    for (const url of [MASKED_ADDON_URL, ADDON_URL]) {
+      const replacement = (await repositories()).map((repository) => ({
+        name: repository.name,
+        url: repository.name === SECRET_REPOSITORY ? url : repository.url,
+        enabled: repository.enabled,
+      }));
+      const preview = (await call('manage_plugin_repositories', { action: 'replace', repositories: replacement, dryRun: true })).data;
+      assert.equal(preview.changeCount, 0, 'the repository still has its real address');
+    }
+    await call('manage_plugin_repositories', { action: 'remove', url: MASKED_ADDON_URL });
+    await call('restore_change_snapshot', { id: added.snapshotId });
+    assert.ok(!(await repositories()).some((repository) => repository.name === SECRET_REPOSITORY));
+    const snapshots = await call('list_change_snapshots', { limit: 100 });
+    assert.match(snapshots.text, /5f0e…1e77/, 'the snapshot labels name the address, masked');
+  });
+
   await step('cuts long output short', async () => {
     const { text } = await call('get_config', { maxChars: 1000 });
     assert.match(text, /output truncated/);
@@ -579,6 +647,17 @@ async function scenario(stack: Stack): Promise<void> {
     await call('list_sessions');
   });
 
+  if (fake) {
+    await step('masks a stream address in the server log', async () => {
+      const address = (key: string): string => `https://torrentio.strem.fun/resolve/torbox/${key}/${STREAM_HASH}/null/0/Movie.mkv`;
+      fake.log('ERR', 'Jellyfin.Api.Helpers.TranscodingJobHelper', `ffmpeg -i "${address(ADDRESS_KEY)}" failed`);
+      const found = await call('read_log', { grep: 'resolve/torbox', tail: 5 });
+      assert.ok(found.text.includes(address('5f0e…1e77')), found.text);
+      // Searching for the secret finds nothing, so a search cannot be used to guess it.
+      assert.doesNotMatch((await call('read_log', { grep: ADDRESS_KEY.slice(0, 13), tail: 5 })).text, /ffmpeg/);
+    });
+  }
+
   await step('explains a failed request with the error Jellyfin logged', async () => {
     const { text } = await call(
       'api_request',
@@ -643,6 +722,27 @@ async function scenario(stack: Stack): Promise<void> {
       assert.equal((await call('get_plugin_config', { plugin: TEST_PLUGIN, select: 'Greeting' })).data.configuration, 'hi from e2e');
       await call('restore_change_snapshot', { id: updated.snapshotId });
       assert.equal((await call('get_plugin_config', { plugin: TEST_PLUGIN, select: 'Greeting' })).data.configuration, 'hello');
+
+      // A setting with a secret inside its address. Only the fake can show what is stored.
+      const stored = (): unknown[] => {
+        const configuration = fake.db.plugins.find((candidate) => candidate.Name === TEST_PLUGIN)?.Configuration;
+        return [configuration?.Url, configuration?.Greeting];
+      };
+      await call('update_plugin_config', { plugin: TEST_PLUGIN, patch: { Url: ADDON_URL } });
+      const shown = (await call('get_plugin_config', { plugin: TEST_PLUGIN })).data.configuration;
+      assert.equal(shown.Url, MASKED_ADDON_URL);
+      const configurationPath = `/Plugins/${installed.id}/Configuration`;
+      assert.equal((await call('api_get', { path: configurationPath, select: 'Url' })).data, MASKED_ADDON_URL);
+      const change = { plugin: TEST_PLUGIN, patch: { ...shown, Greeting: 'with an address' } };
+      const preview = (await call('update_plugin_config', { ...change, dryRun: true })).data;
+      assert.deepEqual((preview.changes as Json[]).map((entry) => entry.path), ['Greeting']);
+      const applied = (await call('update_plugin_config', change)).data;
+      assert.deepEqual(stored(), [ADDON_URL, 'with an address']);
+      await call('api_request', { method: 'POST', path: configurationPath, body: { ...shown, Greeting: 'through the raw API' } });
+      assert.deepEqual(stored(), [ADDON_URL, 'through the raw API']);
+      await call('update_plugin_config', { plugin: TEST_PLUGIN, patch: { Url: 'https://plain.example.test/' } });
+      await call('restore_change_snapshot', { id: applied.snapshotId });
+      assert.deepEqual(stored(), [ADDON_URL, 'hello']);
       await call('manage_plugin', { plugin: TEST_PLUGIN, action: 'disable', confirm: true, restart: true }, { timeoutMs: 200_000 });
       let plugin = ((await call('list_plugins')).data.plugins as Json[]).find((candidate) => candidate.name === TEST_PLUGIN);
       assert.equal(plugin?.status, 'Disabled');
@@ -709,7 +809,12 @@ async function scenario(stack: Stack): Promise<void> {
     assert.equal(await findLibrary(RENAMED), undefined);
   });
 
-  await step('no tool output shows a token', async () => {
+  await step('no tool output shows a token or a secret from an address', async () => {
+    for (const output of outputs) {
+      for (const secret of [ADDRESS_KEY, ADDRESS_BLOB]) {
+        assert.ok(!output.text.includes(secret), `${output.tool} output shows a secret: ${shorten(output.text, 500)}`);
+      }
+    }
     // Against the fake, also look for every token it handed out, in any form.
     const knownTokens = fake ? [...fake.issuedTokens] : [];
     if (fake) {

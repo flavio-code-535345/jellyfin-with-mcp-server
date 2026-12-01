@@ -6,6 +6,7 @@ import * as z from 'zod';
 import type { JellyfinContext } from '../context.ts';
 import type { JellyfinResponse } from '../jellyfin-client.ts';
 import { readTarget, targetForRequest, describeTarget } from '../targets.ts';
+import { restoreMasked } from '../unmask.ts';
 import { applySelect, formatBytes } from '../util.ts';
 import { defineTool, maxCharsInput, queryInput, rawResult, selectInput, type Tool } from './common.ts';
 
@@ -178,19 +179,28 @@ export const apiTools: Tool[] = [
       const path = checkApiPath(args.path);
       let snapshotId: string | undefined;
       let snapshotOf: string | undefined;
-      if (args.method !== 'GET' && args.method !== 'HEAD' && args.snapshot) {
-        const target = targetForRequest(args.method, path, args.query ?? {}, args.body);
-        if (target) {
-          const current = await readTarget(ctx, target);
+      let { body, rawBody } = args;
+      if (args.method !== 'GET' && args.method !== 'HEAD') {
+        // Masked secrets copied from tool output must not reach the server: bodies get the
+        // real values back from the configuration they overwrite, anything else is refused.
+        restoreMasked([path, args.query], undefined);
+        const target = targetForRequest(args.method, path, args.query ?? {}, body);
+        let current: unknown;
+        if (target && args.snapshot) {
+          current = await readTarget(ctx, target);
           const record = await ctx.snapshots.save(`api_request ${args.method} ${path}`, target, current);
           snapshotId = record.id;
           snapshotOf = describeTarget(target);
+        } else if (target) {
+          current = await readTarget(ctx, target).catch(() => undefined);
         }
+        body = restoreMasked(body, current);
+        rawBody = restoreMasked(rawBody, current) as string | undefined;
       }
       const response = await ctx.request(args.method, path, {
         query: args.query,
-        ...(args.body !== undefined ? { body: args.body } : {}),
-        ...(args.rawBody !== undefined ? { rawBody: args.rawBody } : {}),
+        ...(body !== undefined ? { body } : {}),
+        ...(rawBody !== undefined ? { rawBody } : {}),
         ...(args.contentType ? { contentType: args.contentType } : {}),
       });
       const image = imageResult(response);

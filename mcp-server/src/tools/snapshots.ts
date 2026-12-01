@@ -106,6 +106,7 @@ export const snapshotTools: Tool[] = [
       const value = await restoreValue(ctx, record);
       const result = await patchTarget(ctx, record.target, value, {
         mode: 'replace',
+        literal: true,
         label: `restore_change_snapshot ${record.label}`,
         dryRun: args.dryRun,
         quietNewKeys: true,

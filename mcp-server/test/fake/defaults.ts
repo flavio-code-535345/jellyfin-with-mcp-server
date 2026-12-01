@@ -434,7 +434,8 @@ export const CATALOG: CatalogPackage[] = [
   },
 ];
 
-export const INSTALLED_PLUGIN_DEFAULTS: Obj = { Enabled: true, Greeting: 'hello' };
+/** Url stands for settings like an addon address, which can have a secret inside. */
+export const INSTALLED_PLUGIN_DEFAULTS: Obj = { Enabled: true, Greeting: 'hello', Url: '' };
 
 /** Scheduled tasks the fake knows; Id is the MD5 of the key, as in Jellyfin. */
 export const TASK_DEFINITIONS: Array<{

@@ -9,7 +9,7 @@ import { GENERIC_ERROR_BODY, JellyfinHttpError, JellyfinUnreachableError } from 
 import { findRequestError, newestServerLog } from '../jellyfin-log.ts';
 import type { LogFile, TaskInfo, TaskResult } from '../jellyfin-types.ts';
 import { errorMessage, log } from '../log.ts';
-import { compact, isPlainObject, maskSecret, redactSecrets, sleep, toJsonText, truncateText } from '../util.ts';
+import { compact, redactDeep, redactSecrets, sleep, toJsonText, truncateString, truncateText } from '../util.ts';
 
 export interface ToolExtra {
   signal: AbortSignal;
@@ -69,20 +69,6 @@ function isRawResult(value: unknown): value is RawResult {
   return typeof value === 'object' && value !== null && RAW in value;
 }
 
-/** Masks access tokens anywhere in tool output so they do not end up in transcripts. */
-export function redactTokens(value: unknown, depth = 0): unknown {
-  if (depth > 40) return value;
-  if (Array.isArray(value)) return value.map((item) => redactTokens(item, depth + 1));
-  if (isPlainObject(value)) {
-    const out: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(value)) {
-      out[key] = /^(AccessToken|access_token)$/i.test(key) && typeof item === 'string' ? maskSecret(item) : redactTokens(item, depth + 1);
-    }
-    return out;
-  }
-  return value;
-}
-
 const STATUS_HINTS: Record<number, string> = {
   400: 'Jellyfin rejected the request as invalid; api_describe shows the expected parameters and body.',
   401: "Jellyfin rejected the MCP server's credentials; server_status shows the connection state.",
@@ -134,12 +120,12 @@ export function formatError(error: unknown, loggedDetail?: string): CallToolResu
   } else if (error instanceof JellyfinUnreachableError) {
     message += '\nHint: Jellyfin may be restarting or stopped; server_status shows the connection state.';
   }
-  return { isError: true, content: [{ type: 'text', text: message }] };
+  return { isError: true, content: [{ type: 'text', text: redactSecrets(message) }] };
 }
 
 export function formatResult(value: unknown, maxChars: number): CallToolResult {
   if (isRawResult(value)) return value.result;
-  const text = truncateText(toJsonText(redactTokens(value === undefined ? { ok: true } : value)), maxChars);
+  const text = truncateText(toJsonText(redactDeep(value === undefined ? { ok: true } : value)), maxChars);
   return { content: [{ type: 'text', text }] };
 }
 
@@ -167,7 +153,7 @@ export function registerTools(server: McpServer, ctx: JellyfinContext, tools: To
           log.info(`tool ${tool.name} ok`, { ms: Date.now() - started });
           return formatResult(value, maxChars);
         } catch (error) {
-          log.info(`tool ${tool.name} failed`, { ms: Date.now() - started, error: errorMessage(error).slice(0, 300) });
+          log.info(`tool ${tool.name} failed`, { ms: Date.now() - started, error: truncateString(errorMessage(error), 300) });
           return formatError(error, await loggedCause(ctx, error));
         }
       },
@@ -266,7 +252,7 @@ export function summarizeTaskResult(result: TaskResult | null | undefined): Reco
     ended: result.EndTimeUtc,
     durationSeconds: Number.isFinite(start) && Number.isFinite(end) ? Math.round((end - start) / 1000) : undefined,
     error: result.ErrorMessage,
-    details: result.LongErrorMessage ? result.LongErrorMessage.slice(0, 2000) : undefined,
+    details: result.LongErrorMessage ? redactSecrets(result.LongErrorMessage).slice(0, 2000) : undefined,
   });
 }
 

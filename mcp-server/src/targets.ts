@@ -8,6 +8,7 @@ import type { Api } from './context.ts';
 import type { TaskInfo, UserDto, VirtualFolderInfo } from './jellyfin-types.ts';
 import { listLibraries, NotFoundError } from './lookup.ts';
 import type { SnapshotStore } from './snapshots.ts';
+import { restoreMasked } from './unmask.ts';
 import {
   clone,
   deepEqual,
@@ -220,6 +221,8 @@ export interface PatchOptions {
   quietNewKeys?: boolean;
   /** replace mode: dot paths the caller added that the current value does not have. */
   newKeys?: string[];
+  /** The patch is a saved state, not something copied from tool output: write it exactly as it is. */
+  literal?: boolean;
 }
 
 export interface PatchResult {
@@ -233,9 +236,11 @@ export interface PatchResult {
   note?: string;
 }
 
-export async function patchTarget(ctx: TargetContext, target: Target, patch: unknown, options: PatchOptions): Promise<PatchResult> {
+export async function patchTarget(ctx: TargetContext, target: Target, input: unknown, options: PatchOptions): Promise<PatchResult> {
   const description = describeTarget(target);
   const current = await readTarget(ctx, target);
+  // From here on everything is real values; they are masked again only in what is returned.
+  const patch = options.literal ? input : restoreMasked(input, current);
   const warnings: string[] = [];
   let next: unknown;
   let newKeys: string[] = options.newKeys ?? [];

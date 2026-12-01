@@ -311,7 +311,8 @@ export const systemTools: Tool[] = [
         accept: 'text/plain',
         timeoutMs: Math.max(ctx.config.requestTimeoutMs, 120_000),
       });
-      const text = typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2);
+      // Masked before anything else: grep cannot probe a secret, and cutting cannot expose part of one.
+      const text = redactSecrets(typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2));
       const { entries, structured } = parseLogEntries(text);
       const minRank = args.minLevel && structured ? MIN_LEVEL_RANK[args.minLevel] : undefined;
       const matches = textMatcher(args.grep);
@@ -341,7 +342,7 @@ export const systemTools: Tool[] = [
         `${selected.length} ${filters ? `entries ${filters}` : 'entries'} (${entries.length} in the file)` +
         (args.minLevel && !structured ? '; this log has no levels, so minLevel was ignored' : '') +
         (shown.length < Math.min(args.tail, selected.length) ? '; older entries left out to fit maxChars' : '');
-      return `${header}\n\n${redactSecrets(shown.join('\n'))}`;
+      return `${header}\n\n${shown.join('\n')}`;
     },
   }),
 
@@ -374,7 +375,7 @@ export const systemTools: Tool[] = [
         (!user || (entry.UserId !== undefined && normalizeId(entry.UserId) === normalizeId(user.Id))) &&
         (minRank === undefined || (SEVERITY_RANK[entry.Severity ?? 'Information'] ?? 2) >= minRank) &&
         (!type || (entry.Type ?? '').toLowerCase().includes(type)) &&
-        (!matches || matches([entry.Name, entry.ShortOverview, entry.Overview].filter(Boolean).join('\n')));
+        (!matches || matches(redactSecrets([entry.Name, entry.ShortOverview, entry.Overview].filter(Boolean).join('\n'))));
 
       const found: ActivityLogEntry[] = [];
       let total: number | undefined;
