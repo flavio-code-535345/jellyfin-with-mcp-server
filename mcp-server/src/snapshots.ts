@@ -7,7 +7,7 @@ import path from 'node:path';
 import { errorMessage, log } from './log.ts';
 import { atomicWrite, ensureWritableDir } from './state-store.ts';
 import type { Target } from './targets.ts';
-import { slugify } from './util.ts';
+import { redactSecrets, slugify } from './util.ts';
 
 export interface SnapshotRecord {
   id: string;
@@ -47,7 +47,9 @@ export class SnapshotStore {
     return this.persistent;
   }
 
-  async save(label: string, target: Target, data: unknown): Promise<SnapshotRecord> {
+  async save(rawLabel: string, target: Target, data: unknown): Promise<SnapshotRecord> {
+    // The label is listed and is part of the id. The data stays complete, so it can be restored.
+    const label = redactSecrets(rawLabel);
     // Strictly increasing times keep the ids, and so the listing and pruning order, in creation order.
     const time = Math.max(Date.now(), this.lastTime + 1);
     this.lastTime = time;

@@ -27,6 +27,7 @@ This repository deploys Jellyfin 12.4 together with an MCP server (`mcp-server/`
   - `setup.ts`: credentials and the first-run setup wizard.
   - `jellyfin-client.ts`: HTTP client and errors.
   - `targets.ts`: configuration objects that can be read, patched, snapshotted and restored.
+  - `url-secrets.ts` and `unmask.ts`: masking credentials inside addresses, and putting the real value back before a masked one is written. Mask text before cutting it short, and use made-up secrets in tests.
   - `snapshots.ts` and `state-store.ts`: the state volume.
   - `openapi.ts`: `api_search` and `api_describe`.
   - `tools/*.ts`: tools by area; shared helpers are in `tools/common.ts`.

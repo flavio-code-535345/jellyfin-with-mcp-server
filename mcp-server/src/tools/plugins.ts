@@ -8,7 +8,8 @@ import type { PackageInfo, PluginInfo, RepositoryInfo, SystemInfo, VersionInfo }
 import { errorMessage } from '../log.ts';
 import { findPlugin, NotFoundError } from '../lookup.ts';
 import { patchTarget, type Target } from '../targets.ts';
-import { applySelect, compact, normalizeId, truncateString } from '../util.ts';
+import { restoreMasked } from '../unmask.ts';
+import { applySelect, compact, normalizeId, redactSecrets, truncateString } from '../util.ts';
 import { confirmInput, defineTool, dryRunInput, maxCharsInput, patchInput, selectInput, type Tool, waitForRestart } from './common.ts';
 
 const enc = encodeURIComponent;
@@ -102,6 +103,18 @@ function checkRepositoryUrl(url: string): string {
   }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Error('Repository URLs must use https (or http)');
   return parsed.toString();
+}
+
+/** Whether `url` names the configured address `actual`, in full or masked as tool output shows it. */
+function sameRepositoryUrl(url: string, actual: string | null | undefined): boolean {
+  const wanted = url.trim().toLowerCase();
+  return !!actual && (actual.toLowerCase() === wanted || redactSecrets(actual).toLowerCase() === wanted);
+}
+
+/** A URL to save: a masked one stands for the configured one, which is then kept exactly. */
+function repositoryUrlToSave(url: string, current: RepositoryInfo[]): string {
+  const real = restoreMasked(url.trim(), current) as string;
+  return current.some((repo) => repo.Url === real) ? real : checkRepositoryUrl(real);
 }
 
 function repositorySummary(repository: RepositoryInfo): Record<string, unknown> {
@@ -245,10 +258,8 @@ export const pluginTools: Tool[] = [
       const [packages, plugins] = await Promise.all([catalog(ctx), installedPlugins(ctx)]);
       const pkg = findPackage(packages, args.name);
       let versions = newestFirst(pkg.versions);
-      if (args.repositoryUrl) {
-        const url = args.repositoryUrl.trim().toLowerCase();
-        versions = versions.filter((version) => version.repositoryUrl?.toLowerCase() === url);
-      }
+      const repository = args.repositoryUrl;
+      if (repository) versions = versions.filter((version) => sameRepositoryUrl(repository, version.repositoryUrl));
       if (versions.length === 0) {
         throw new Error(
           `"${pkg.name}" has no version for this Jellyfin version${args.repositoryUrl ? ' in that repository' : ''}. ` +
@@ -273,7 +284,7 @@ export const pluginTools: Tool[] = [
       }
 
       await ctx.post(`/Packages/Installed/${enc(pkg.name ?? args.name)}`, undefined, {
-        query: { assemblyGuid: pkg.guid, version: chosen.version, repositoryUrl: args.repositoryUrl ?? chosen.repositoryUrl },
+        query: { assemblyGuid: pkg.guid, version: chosen.version, repositoryUrl: chosen.repositoryUrl },
         timeoutMs: Math.max(ctx.config.requestTimeoutMs, 300_000),
       });
       const previous = existing.find((plugin) => !INACTIVE_STATUSES.has(plugin.Status ?? ''));
@@ -388,21 +399,28 @@ export const pluginTools: Tool[] = [
       let next: RepositoryInfo[];
       if (args.action === 'replace') {
         if (!args.repositories) throw new Error('replace needs repositories: the complete new list');
-        next = args.repositories.map((repo) => ({ Name: repo.name, Url: checkRepositoryUrl(repo.url), Enabled: repo.enabled }));
+        next = args.repositories.map((repo) => ({ Name: repo.name, Url: repositoryUrlToSave(repo.url, current), Enabled: repo.enabled }));
       } else if (args.action === 'add') {
         if (!args.url) throw new Error('add needs url');
-        const url = checkRepositoryUrl(args.url);
+        const url = repositoryUrlToSave(args.url, current);
         if (current.some((repo) => repo.Url?.toLowerCase() === url.toLowerCase())) {
           throw new Error(`That repository is already configured: ${url}`);
         }
         next = [...current, { Name: args.name?.trim() || new URL(url).host, Url: url, Enabled: true }];
       } else {
         if (!args.url && !args.name) throw new Error(`${args.action} needs name or url`);
-        const index = current.findIndex(
-          (repo) =>
-            (args.url && repo.Url?.toLowerCase() === args.url.trim().toLowerCase()) ||
-            (args.name && repo.Name?.trim().toLowerCase() === args.name.trim().toLowerCase()),
-        );
+        const { url, name } = args;
+        const named = (repo: RepositoryInfo): boolean => !!name && repo.Name?.trim().toLowerCase() === name.trim().toLowerCase();
+        let matching = current.filter((repo) => (url && sameRepositoryUrl(url, repo.Url)) || named(repo));
+        if (new Set(matching.map((repo) => repo.Url)).size > 1) {
+          // Masked, two addresses can look the same; then only the name tells them apart.
+          const candidates = matching.map((repo) => `"${repo.Name}"`).join(', ');
+          matching = matching.filter(named);
+          if (matching.length !== 1) {
+            throw new Error(`That fits several repositories (${candidates}). Give only the name of the one meant.`);
+          }
+        }
+        const index = matching[0] ? current.indexOf(matching[0]) : -1;
         if (index < 0) {
           throw new NotFoundError(
             `No repository with that ${args.url ? 'URL' : 'name'}. Configured: ${current.map((repo) => `"${repo.Name}"`).join(', ') || '(none)'}`,

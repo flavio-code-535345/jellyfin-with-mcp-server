@@ -1,4 +1,6 @@
-// Small, dependency-free helpers for JSON manipulation and output shaping.
+// Small helpers for JSON manipulation, output shaping and secret masking.
+
+import { isMaskPlaceholder, maskAddresses } from './url-secrets.ts';
 
 export type JsonObject = Record<string, unknown>;
 
@@ -102,8 +104,10 @@ export function getByKeys(value: unknown, keys: string[]): unknown {
   return current;
 }
 
-/** Shortens long strings and large objects so diffs stay readable. */
-export function summarizeValue(value: unknown, maxChars = 300): unknown {
+/** Shortens long strings and large objects so diffs stay readable. Secrets are masked first. */
+export function summarizeValue(raw: unknown, maxChars = 300): unknown {
+  // Cutting first could leave part of a secret that no longer looks like one.
+  const value = redactDeep(raw);
   if (typeof value === 'string') {
     return value.length > maxChars ? `${value.slice(0, maxChars)}… (${value.length} chars)` : value;
   }
@@ -119,6 +123,8 @@ export function summarizeChanges(changes: Change[], limit = 100): Array<Record<s
     path: change.path,
     from: summarizeValue(change.from),
     to: summarizeValue(change.to),
+    // Without this, a change of only a secret would look like no change.
+    ...(deepEqual(redactDeep(change.from), redactDeep(change.to)) ? { note: 'differs only in a masked secret' } : {}),
   }));
   if (changes.length > limit) shown.push({ path: `… ${changes.length - limit} more changes not shown` });
   return shown;
@@ -205,15 +211,36 @@ export function maskSecret(secret: string): string {
 }
 
 /**
- * Masks access tokens in free text such as log lines, which can contain request URLs
- * (…?api_key=…) or authorization headers (Token="…").
+ * Masks secrets in free text such as log lines, settings and errors: credentials inside
+ * addresses, request URLs (…?api_key=…) and authorization headers (Token="…").
+ * Masking text that is already masked changes nothing.
  */
 export function redactSecrets(text: string): string {
-  return text
-    .replace(/\b(api_?key|access_?token|token)=([^&\s"',;)]+)/gi, (_match, key: string, value: string) => `${key}=${maskSecret(value)}`)
-    .replace(/(\b(?:Token|api_?key|access_?token)"?\s*[=:]\s*")([^"]+)"/gi, (_match, prefix: string, value: string) => `${prefix}${maskSecret(value)}"`)
+  const mask = (value: string): string => (isMaskPlaceholder(value) ? value : maskSecret(value));
+  return maskAddresses(text)
+    .replace(/\b(api_?key|access_?token|token)=([^&\s"',;)|]+)/gi, (_match, key: string, value: string) => `${key}=${mask(value)}`)
+    .replace(/(\b(?:Token|api_?key|access_?token)"?\s*[=:]\s*")([^"\r\n]+)"/gi, (_match, prefix: string, value: string) => `${prefix}${mask(value)}"`)
     // Jellyfin logs "Logging out access token "…"" when a session ends.
-    .replace(/(\b(?:access token|token|api key)\s+"?)([0-9a-f]{32})\b/gi, (_match, prefix: string, value: string) => `${prefix}${maskSecret(value)}`);
+    .replace(/(\b(?:access token|token|api key)\s+"?)([0-9a-f]{32})\b/gi, (_match, prefix: string, value: string) => `${prefix}${mask(value)}`);
+}
+
+/** Whether the value of this JSON key is a secret in itself. */
+export function isSecretKey(key: string): boolean {
+  return /^(AccessToken|access_token)$/i.test(key);
+}
+
+/** A copy of a JSON value with secrets masked in every string and under secret keys. */
+export function redactDeep(value: unknown, key = '', depth = 0): unknown {
+  if (typeof value === 'string') {
+    if (!isSecretKey(key)) return redactSecrets(value);
+    return isMaskPlaceholder(value) ? value : maskSecret(value);
+  }
+  if (depth > 40) return '[too deeply nested]';
+  if (Array.isArray(value)) return value.map((item) => redactDeep(item, '', depth + 1));
+  if (isPlainObject(value)) {
+    return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, redactDeep(item, name, depth + 1)]));
+  }
+  return value;
 }
 
 export function slugify(text: string, maxLength = 40): string {
@@ -254,7 +281,9 @@ export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export function truncateString(text: string | undefined, maxChars: number): string | undefined {
-  if (text === undefined) return undefined;
+/** Shortens text that is shown to the model. Secrets are masked before cutting. */
+export function truncateString(value: string | undefined, maxChars: number): string | undefined {
+  if (value === undefined) return undefined;
+  const text = redactSecrets(value);
   return text.length > maxChars ? `${text.slice(0, maxChars)}…` : text;
 }

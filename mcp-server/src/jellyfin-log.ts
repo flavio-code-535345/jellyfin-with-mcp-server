@@ -2,6 +2,7 @@
 // an "Error processing request." response, whose details Jellyfin only writes to the log.
 
 import type { LogFile } from './jellyfin-types.ts';
+import { truncateString } from './util.ts';
 
 /** "[2026-11-30 10:00:00.123 +01:00] [ERR] [42] Source: message" */
 const ENTRY_HEADER = /^\[(\d{4}-\d{2}-\d{2}[^\]]*)\]\s*\[([A-Z]{3})\]/;
@@ -99,7 +100,7 @@ export function findRequestError(
             .map((line) => line.trim())
             .join(' ');
     if (!detail) return undefined;
-    return detail.length > maxChars ? `${detail.slice(0, maxChars)}…` : detail;
+    return truncateString(detail, maxChars);
   }
   return undefined;
 }

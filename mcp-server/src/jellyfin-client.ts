@@ -4,7 +4,7 @@
 // disabled the legacy query-string/X-Emby-* methods, and URL-decodes header values,
 // so every value is percent-encoded.
 
-import { isPlainObject } from './util.ts';
+import { isPlainObject, redactDeep, redactSecrets } from './util.ts';
 
 export type QueryPrimitive = string | number | boolean;
 export type QueryValue = QueryPrimitive | null | undefined | readonly QueryPrimitive[];
@@ -70,7 +70,8 @@ export class JellyfinUnreachableError extends Error {
 }
 
 export function describeErrorBody(data: unknown): string {
-  if (typeof data === 'string') return data.trim().replace(/\s+/g, ' ').slice(0, 600);
+  // Secrets are masked before cutting: a cut could leave part of one that no longer looks like one.
+  if (typeof data === 'string') return redactSecrets(data.trim().replace(/\s+/g, ' ')).slice(0, 600);
   if (isPlainObject(data)) {
     const parts: string[] = [];
     for (const key of ['title', 'Title', 'detail', 'Detail', 'message', 'Message']) {
@@ -83,8 +84,8 @@ export function describeErrorBody(data: unknown): string {
         parts.push(`${field}: ${Array.isArray(messages) ? messages.join('; ') : String(messages)}`);
       }
     }
-    if (parts.length > 0) return parts.join(' — ').slice(0, 1000);
-    return JSON.stringify(data).slice(0, 600);
+    if (parts.length > 0) return redactSecrets(parts.join(' — ')).slice(0, 1000);
+    return JSON.stringify(redactDeep(data)).slice(0, 600);
   }
   return '';
 }

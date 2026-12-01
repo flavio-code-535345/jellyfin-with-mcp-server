@@ -14,6 +14,7 @@ import {
 } from '../jellyfin-types.ts';
 import { findLibrary, findTask, listLibraries } from '../lookup.ts';
 import { collectionTypeParam, type LibraryDefinition, libraryDefinition, patchTarget } from '../targets.ts';
+import { restoreMasked } from '../unmask.ts';
 import { compact, deepEqual, isPlainObject, type JsonObject, mergePatch, normalizeId, sleep } from '../util.ts';
 import { confirmInput, defineTool, dryRunInput, runTaskAndWait, type Tool } from './common.ts';
 
@@ -295,6 +296,8 @@ export const libraryTools: Tool[] = [
       if (args.options && Object.keys(args.options).some((key) => key.toLowerCase() === 'pathinfos')) {
         throw new Error('Give the folders as paths, not as options.PathInfos');
       }
+      // A new library has no current settings a masked secret could stand for.
+      restoreMasked(args.options, undefined);
       const folders = [...new Set(args.paths.map(cleanFolder))];
       for (const folder of folders) await validateFolder(ctx, folder);
 

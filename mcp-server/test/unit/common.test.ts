@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { describeErrorBody, JellyfinHttpError, JellyfinUnreachableError } from '../../src/jellyfin-client.ts';
-import { defineTool, formatError, formatResult, rawResult, redactTokens, summarizeTaskResult } from '../../src/tools/common.ts';
+import { defineTool, formatError, formatResult, rawResult, summarizeTaskResult } from '../../src/tools/common.ts';
+import { redactDeep } from '../../src/util.ts';
 
 const TOKEN = '0123456789abcdef0123456789abcdef';
 
@@ -13,21 +14,21 @@ function text(result: CallToolResult): string {
   return first?.type === 'text' ? first.text : '';
 }
 
-test('redactTokens masks access tokens at any depth', () => {
+test('redactDeep masks access tokens at any depth', () => {
   const input = {
     AccessToken: TOKEN,
     Sessions: [{ access_token: TOKEN, accesstoken: 'short' }],
     Nested: { Deeper: { ACCESSTOKEN: TOKEN, Token: TOKEN, AccessToken: 42 } },
     Name: 'kept',
   };
-  assert.deepEqual(redactTokens(input), {
+  assert.deepEqual(redactDeep(input), {
     AccessToken: '0123…cdef',
     Sessions: [{ access_token: '0123…cdef', accesstoken: '****' }],
     Nested: { Deeper: { ACCESSTOKEN: '0123…cdef', Token: TOKEN, AccessToken: 42 } },
     Name: 'kept',
   });
   assert.equal(input.AccessToken, TOKEN, 'the input is not changed');
-  assert.equal(redactTokens('plain'), 'plain');
+  assert.equal(redactDeep('plain'), 'plain');
 });
 
 describe('formatResult', () => {

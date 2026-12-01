@@ -227,3 +227,101 @@ describe('patchTarget', () => {
     assert.equal(writes.length, 0);
   });
 });
+
+describe('patchTarget and secrets inside addresses', () => {
+  let dir = '';
+  let snapshots: SnapshotStore;
+  // Made up. Only its masked form may show in anything patchTarget returns.
+  const KEY = '5f0e2c9a-1b7d-4e3a-9c46-8a2d0f6b1e77';
+  const OTHER_KEY = '9b3d7e11-4c2a-4f80-a5d9-02e6c8b47a13';
+  const url = (key: string, host = 'aio.example.test'): string => `https://${host}/stremio/${key}/manifest.json`;
+  const MASKED = url('5f0e…1e77');
+  const configPath = `/Plugins/${GUID}/Configuration`;
+  const target = { kind: 'plugin-config', pluginId: GUID, pluginName: 'Add-on' } as const;
+  const config = { Url: url(KEY), Enabled: true };
+  const assertNoKey = (value: unknown): void => assert.doesNotMatch(JSON.stringify(value), /5f0e2c9a|9b3d7e11/);
+
+  before(async () => {
+    dir = await mkdtemp(path.join(os.tmpdir(), 'jellyfin-mcp-secrets-'));
+    snapshots = new SnapshotStore(dir, 50);
+    await snapshots.init();
+  });
+  after(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  test('a masked value sent back is not a change', async () => {
+    const { ctx, writes } = memoryApi(snapshots, { [configPath]: config });
+    const result = await patchTarget(ctx, target, { Url: MASKED }, { label: 'update_plugin_config' });
+    assert.equal(result.changeCount, 0);
+    assert.equal(writes.length, 0);
+  });
+
+  test('dry run, apply and restore keep the real value and never show it', async () => {
+    const { ctx, store, writes } = memoryApi(snapshots, { [configPath]: config });
+    const patch = { url: MASKED, Enabled: false };
+    const preview = await patchTarget(ctx, target, patch, { label: 'update_plugin_config', dryRun: true });
+    assert.deepEqual(preview.changes, [{ path: 'Enabled', from: true, to: false }]);
+    assert.equal(writes.length, 0);
+
+    // The whole configuration, as get_plugin_config showed it, with one setting changed.
+    const applied = await patchTarget(ctx, target, { Url: MASKED, Enabled: false }, { label: 'update_plugin_config' });
+    assert.deepEqual(writes, [{ path: configPath, body: { Url: url(KEY), Enabled: false } }]);
+    assert.equal(applied.warnings, undefined);
+    assertNoKey([preview, applied]);
+    const snapshot = await snapshots.get(applied.snapshotId ?? '');
+    assert.deepEqual(snapshot?.data, config, 'the snapshot keeps the real value');
+
+    const restored = await patchTarget(ctx, target, snapshot?.data, { label: 'restore', mode: 'replace', literal: true });
+    assert.deepEqual(store.get(configPath), config);
+    assertNoKey(restored);
+  });
+
+  test('a new secret shows masked on both sides, and the old one can be restored', async () => {
+    const { ctx, store } = memoryApi(snapshots, { [configPath]: config });
+    const applied = await patchTarget(ctx, target, { Url: url(OTHER_KEY) }, { label: 'update_plugin_config' });
+    assert.deepEqual(applied.changes, [{ path: 'Url', from: MASKED, to: url('9b3d…7a13') }]);
+    assert.deepEqual(store.get(configPath), { ...config, Url: url(OTHER_KEY) });
+    assertNoKey(applied);
+    const snapshot = await snapshots.get(applied.snapshotId ?? '');
+    const preview = await patchTarget(ctx, target, snapshot?.data, { label: 'restore', mode: 'replace', literal: true, dryRun: true });
+    assert.deepEqual(preview.changes, [{ path: 'Url', from: url('9b3d…7a13'), to: MASKED }]);
+    assertNoKey(preview);
+  });
+
+  test('a snapshot restores a value that looks like a mask exactly as it was', async () => {
+    const odd = { Url: 'https://user:****@nas.example.test/dav' };
+    const { ctx, store } = memoryApi(snapshots, { [configPath]: { Url: url(KEY) } });
+    await patchTarget(ctx, target, odd, { label: 'restore', mode: 'replace', literal: true });
+    assert.deepEqual(store.get(configPath), odd);
+  });
+
+  test('warnings about values that read back differently are masked', async () => {
+    const { ctx } = memoryApi(snapshots, { [configPath]: config }, { normalize: () => ({ ...config }) });
+    const result = await patchTarget(ctx, target, { Url: url(OTHER_KEY) }, { label: 'update_plugin_config' });
+    assert.match(result.warnings?.[0] ?? '', /"Url" reads back as .*5f0e…1e77/);
+    assertNoKey(result);
+  });
+
+  test('a mask that matches nothing stops the change before anything is written', async () => {
+    const { ctx, writes } = memoryApi(snapshots, { [configPath]: config });
+    const snapshotCount = await snapshots.count();
+    for (const refused of [url('5f0e…1e77', 'evil.example.test'), url('aaaa…bbbb')]) {
+      for (const dryRun of [true, false]) {
+        await assert.rejects(patchTarget(ctx, target, { Url: refused }, { label: 'update_plugin_config', dryRun }), (error: Error) => {
+          assert.equal(error.name, 'MaskedSecretError');
+          assertNoKey(error.message);
+          return true;
+        });
+      }
+    }
+    assert.equal(writes.length, 0);
+    assert.equal(await snapshots.count(), snapshotCount);
+  });
+
+  test('snapshot labels and ids are masked', async () => {
+    const record = await snapshots.save(`manage_plugin_repositories add ${url(KEY)}`, { kind: 'plugin-repositories' }, []);
+    assert.equal(record.label, `manage_plugin_repositories add ${MASKED}`);
+    assert.doesNotMatch(record.id, /5f0e2c9a|1b7d-4e3a/);
+  });
+});
